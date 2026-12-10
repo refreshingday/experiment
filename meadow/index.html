@@ -170,8 +170,10 @@ async function build() {
 
   /* 铺草：近景细草 + 远景草簇两层，GPU 实例化，跟随相机循环平铺 */
   say('铺草海…'); await yieldFrame();
-  const shared = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uCam: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector2() }, uS: { value: S }, uN: { value: N }, uH: { value: hTex }, uM: { value: maskTex }, uFog: { value: fog.color }, uFogD: { value: fog.density }, uLight: { value: new THREE.Color(1, 1, 1) }, uSun: { value: C('#fff1d6') }, uSunDir: { value: new THREE.Vector3(0, 1, 0) } };
-  const commonV = `uniform float uTime,uTile,uS,uN,uFogD,uIn;uniform vec2 uCenter,uCam,uPlayer;uniform sampler2D uH,uM;
+  const shared = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uCam: { value: new THREE.Vector2() }, uFwd: { value: new THREE.Vector2(0, -1) }, uPlayer: { value: new THREE.Vector2() }, uS: { value: S }, uN: { value: N }, uH: { value: hTex }, uM: { value: maskTex }, uFog: { value: fog.color }, uFogD: { value: fog.density }, uLight: { value: new THREE.Color(1, 1, 1) }, uSun: { value: C('#fff1d6') }, uSunDir: { value: new THREE.Vector3(0, 1, 0) } };
+  const commonV = `uniform float uTime,uTile,uS,uN,uFogD,uIn;uniform vec2 uCenter,uCam,uFwd,uPlayer;uniform sampler2D uH,uM;
+    vec2 tileC(){return uCam+uFwd*uTile*0.2;}
+    float tileFade(vec2 rel,vec2 wp){float f=uTile*0.12;vec2 a=abs(rel);return smoothstep(0.5*uTile,0.5*uTile-f,max(a.x,a.y))*smoothstep(0.7*uTile,0.7*uTile-f,distance(wp,uCam));}
     float hgt(vec2 p){vec2 g=(p/uS+0.5)*(uN-1.0);return texture2D(uH,(g+0.5)/uN).r;}`;
   function grassLayer(tile, count, width, height, fadeIn) {
     const SEG = 3, gv = [], gi = [];
@@ -185,9 +187,9 @@ async function build() {
       uniforms: { ...shared, uTile: { value: tile }, uIn: { value: fadeIn }, uW: { value: width }, uHt: { value: height }, uBase: { value: C('#3f6e26') }, uTip: { value: C('#a9d264') }, uTip2: { value: C('#e4e59c') } },
       vertexShader: commonV + `uniform float uW,uHt;attribute vec4 inst;varying float vT,vVar,vFog,vShade,vFace;
       void main(){
-        vec2 rel=mod(inst.xy-uCenter+0.5*uTile,uTile)-0.5*uTile; vec2 wp=uCenter+rel;
+        vec2 c0=tileC();vec2 rel=mod(inst.xy-c0+0.5*uTile,uTile)-0.5*uTile; vec2 wp=c0+rel;
         vec4 m=texture2D(uM,wp/uS+0.5);
-        float edge=smoothstep(0.5*uTile,0.5*uTile-12.0,length(rel));
+        float edge=tileFade(rel,wp);
         if(uIn>0.0) edge*=smoothstep(uIn,uIn+8.0,distance(wp,uCam));
         float sc=mix(0.55,1.45,m.a)*(0.6+0.8*inst.z)*(1.0-m.g)*(1.0-0.85*m.b)*edge;
         float t=position.y, h=uHt*sc, w=uW*(1.0-t*0.8)*(0.6+0.8*fract(inst.z*7.31))*step(0.001,sc);
@@ -219,8 +221,8 @@ async function build() {
   const flowerMat = new THREE.ShaderMaterial({
     uniforms: { ...shared, uTile: { value: TILE }, uIn: { value: 0 }, uScale: { value: 400 } },
     vertexShader: commonV + `uniform float uScale;attribute vec4 fl;attribute vec3 fcol;varying vec3 vC;varying float vFog;
-    void main(){vec2 rel=mod(fl.xy-uCenter+0.5*uTile,uTile)-0.5*uTile;vec2 wp=uCenter+rel;vec4 m=texture2D(uM,wp/uS+0.5);
-      float k=(1.0-m.g)*(1.0-m.b)*smoothstep(0.5*uTile,0.5*uTile-12.0,length(rel))*step(0.4,m.a*0.7+fl.z*0.6);
+    void main(){vec2 c0=tileC();vec2 rel=mod(fl.xy-c0+0.5*uTile,uTile)-0.5*uTile;vec2 wp=c0+rel;vec4 m=texture2D(uM,wp/uS+0.5);
+      float k=(1.0-m.g)*(1.0-m.b)*tileFade(rel,wp)*step(0.4,m.a*0.7+fl.z*0.6);
       wp+=vec2(sin(uTime*1.7+wp.y),cos(uTime*1.3+wp.x))*0.04;
       vec4 mv=viewMatrix*vec4(wp.x,hgt(wp)+(0.35+0.55*fl.z)*mix(0.55,1.45,m.a),wp.y,1.0);gl_Position=projectionMatrix*mv;
       gl_PointSize=max(fl.w*k*uScale/-mv.z,0.0);vC=fcol;float d=-mv.z*uFogD;vFog=1.0-exp(-d*d);}`,
@@ -535,7 +537,7 @@ function frame() {
   camera.position.lerp(camPos, Math.min(1, dt * 5)); look.set(pos.x + fx * 10, pos.y + 2.2, pos.z + fz * 10); lookS.lerp(look, Math.min(1, dt * 6)); camera.lookAt(lookS);
   G.sky.position.copy(camera.position); G.clouds.position.set(camera.position.x, 0, camera.position.z); G.clouds.rotation.y += dt * .002;
   G.blades.rotation.z -= dt * .45;
-  G.shared.uTime.value = t; G.shared.uCenter.value.set(camera.position.x + fx * 26, camera.position.z + fz * 26); G.shared.uCam.value.set(camera.position.x, camera.position.z); G.shared.uPlayer.value.set(pos.x, pos.z);
+  G.shared.uTime.value = t; G.shared.uFwd.value.set(fx, fz); G.shared.uCam.value.set(camera.position.x, camera.position.z); G.shared.uPlayer.value.set(pos.x, pos.z);
   const scl = innerHeight * pr / (2 * Math.tan(camera.fov * Math.PI / 360)); G.flowerMat.uniforms.uScale.value = scl; G.pollMat.uniforms.uScale.value = scl;
   sun.position.copy(pos).addScaledVector(sunDir, 180); sun.target.position.copy(pos);
   composer.render();
